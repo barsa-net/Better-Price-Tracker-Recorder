@@ -1,0 +1,17 @@
+/dist/
+__pycache__/
+*.py[cod]
+*.pdb
+*.exe
+*.msi
+*.cab
+*.zip
+.venv/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.log
+Thumbs.db
+.DS_Store
