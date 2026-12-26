@@ -27,7 +27,7 @@ def build(path, src, exe, version):
 
     add('Property', ('UpgradeCode', UPGRADE), ('ARPNOMODIFY', '1'),
         ('ARPPRODUCTICON', 'Book.ico'), ('DefaultUIFont', 'Normal'),
-        ('ARPURLINFOABOUT', 'https://darnast-price-tracker.vercel.app/'),
+        ('ARPURLINFOABOUT', 'https://recorder-for-better-price-tracker-by-darnast.vercel.app/'),
         ('SecureCustomProperties', 'PREVIOUS;NEWERVERSION'))
     add('Upgrade', (UPGRADE, '0.0.0', version, None, 0, None, 'PREVIOUS'),
         (UPGRADE, version, None, None, 2, None, 'NEWERVERSION'))

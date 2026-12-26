@@ -2,11 +2,11 @@
 
 **Auction history for WoW Forever, even when the game is closed.** This optional Windows tray app by **Darnast** saves price snapshots on your PC. The [Better Price Tracker addon](https://www.curseforge.com/wow/addons/better-price-tracker) reads them when you log in or reload the UI.
 
-[**Download and setup**](https://darnast-price-tracker.vercel.app/) · [Verify the installer](#verify-the-installer) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md)
+[**Download and setup**](https://recorder-for-better-price-tracker-by-darnast.vercel.app/) · [Verify the installer](#verify-the-installer) · [Build from source](#build-from-source) · [Contribute](CONTRIBUTING.md)
 
 ## For players
 
-1. Install the addon from CurseForge and close WoW. Get the MSI from the [recorder website](https://darnast-price-tracker.vercel.app/). Check the download before opening it.
+1. Install the addon from CurseForge and close WoW. Get the MSI from the [recorder website](https://recorder-for-better-price-tracker-by-darnast.vercel.app/). Check the download before opening it.
 2. Choose your AddOns folder and one market. The recorder supports Alliance and Horde in EU and US on PvP, Normal, RP and RP-PvP. Starting at Windows sign-in is optional.
 3. Double-click the green book in the tray. Once **Latest full snapshot** has a time, start WoW and enable **Better Price Tracker** and **Better Price Tracker – Local Data**. Choose Auto or Imported in `/bpt settings` and leave TSM mode off.
 4. Hover over an item and press **H** for its history. If a chart is empty, let the recorder finish syncing and try `/reload` later. Check `/bpt status` to see what the game loaded.
