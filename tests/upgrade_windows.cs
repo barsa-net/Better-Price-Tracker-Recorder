@@ -129,6 +129,14 @@ static partial class Recorder {
             CheckThat(ReadSignIn().Current,"fresh opt in");
             ApplySignIn(ReadSignIn(),false);
             CheckThat(!File.Exists(ManagedLink),"opt out");
+            string official=Path.Combine(StartupFolder,"Darnast Better Price Tracker Recorder.lnk");
+            MakeLink(Path.GetFullPath("Official/BPTRecorder.exe"));File.Move(OldLink,official);
+            CheckThat(ReadSignIn().FileName==official && !ReadSignIn().Current,"official shortcut");
+            ApplySignIn(ReadSignIn(),true);
+            CheckThat(ReadSignIn().Current && Directory.GetFiles(StartupFolder).Length==1,"replace official shortcut");
+            MakeLink(Path.GetFullPath("Official/BPTRecorder.exe"));File.Move(OldLink,official);
+            Reject(delegate{ReadSignIn();});CheckThat(File.Exists(official) && File.Exists(ManagedLink),"both installed");
+            File.Delete(official);ApplySignIn(ReadSignIn(),false);
             Console.WriteLine("PASS fresh wizard, market, opt-in, opt-out, quiet restart");return;
         }
         CheckThat(Setup(true,false) && Key=="EU113" && SavedVersion()=="2.4.0","saved setup");

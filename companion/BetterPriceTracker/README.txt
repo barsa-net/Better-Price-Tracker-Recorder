@@ -5,6 +5,17 @@ The addon works on its own. This free companion adds market snapshots
 while WoW is closed or you are away from the Auction House. You choose
 one market at a time. Sales are estimates and provider coverage can vary.
 
+ABOUT THIS BUILD
+
+This is an unofficial fork with home server support, not a release by
+Darnast. It has its own installer, named after the original version plus
+a revision, such as Better-Price-Tracker-Recorder-2.6.0-home.3-Setup.msi.
+In Start and Windows Settings it is Better Price Tracker Recorder Home, in
+%LOCALAPPDATA%\Programs\Better Price Tracker Home. Use these names where
+this guide mentions the installer, app or folder. The official recorder
+can stay installed. Both use the same settings and history, and only one
+can run at a time. Use Start at Windows sign-in in one of them only.
+
 QUICK START
 
 1. Install Better Price Tracker for WoW Forever from CurseForge. Close WoW.
@@ -98,6 +109,21 @@ stores your choices and extra IDs. Priorities affect missed hourly prices
 and detailed sales recovery. The recorder still collects hourly market
 snapshots for all listed items while running.
 
+HOME SERVER
+
+If you run Home Ledger, an optional server for an always-on Linux machine
+at home, right-click the tray icon and choose Home server. Enter its name or
+IP address, click Test and then Save. This PC then collects market prices,
+sales and daily history from your server, including hours recorded while
+the PC was off. It looks for new data every five minutes. This PC still
+looks up its own priority items with the providers, as described above.
+
+When the server is off or cannot record, this PC downloads directly as
+before and returns to the server by itself. Your archive stays complete on
+this PC either way. Status and coverage shows which source is in use.
+Leave the address blank to turn this off. Home Ledger is a separate program
+and comes with its own setup instructions.
+
 MIGRATING FROM A 1.x EU PVP HORDE RECORDER
 
 1. Before replacing the old addon, turn off Start at Windows sign-in in
@@ -160,6 +186,8 @@ your selected market and, for detailed history, item IDs. Those services
 can see ordinary connection information such as your IP address. No game
 credentials, chat, personal transactions, file paths or addon settings are
 uploaded. The recorder does not submit orders or modify auction listings.
+If you set a home server, only the address you enter receives your market
+and checksums of recorded hours.
 
 The settings, per-market archives, priorities and status reports stay in
 %LOCALAPPDATA%\Darnast\BetterPriceTracker. Back up this folder while the

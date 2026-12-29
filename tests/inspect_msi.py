@@ -5,6 +5,7 @@ import hashlib
 import msilib as m
 import os
 import subprocess
+import sys
 import tempfile
 
 os.chdir(Path(__file__).resolve().parents[1])
@@ -12,18 +13,33 @@ if not __debug__:
     raise SystemExit('Run without -O to keep all checks enabled.')
 version='2.6.0'
 package=Path(f'dist/Better-Price-Tracker-Recorder-{version}-Setup.msi').resolve()
+sys.path.insert(0,'tools')
+import fork
+from recorder_msi import PRODUCTS
+# The original's checks below stay as they are. rows() translates the names,
+# codes and versions of this fork back, and a separate check covers the fork's.
+package=package.with_name(fork.msi_name(version))
+ours=fork.identity(version,PRODUCTS[version])
+original={v:k for k,v in ours.items()}
+assert len(original)==len(ours)
 db=m.OpenDatabase(str(package),m.MSIDBOPEN_READONLY)
 info = db.GetSummaryInformation(0)
 assert info.GetProperty(m.PID_WORDCOUNT)==10
-assert info.GetProperty(m.PID_AUTHOR) in (b'Darnast', 'Darnast')
-def rows(table, database=db):
+assert info.GetProperty(m.PID_AUTHOR) in (fork.PUBLISHER.encode(), fork.PUBLISHER)
+def rows(table, database=db, names=original):
     view=database.OpenView("SELECT * FROM "+table)
     view.Execute(None)
     result=[]
     while rec:=view.Fetch():
-        result.append([rec.GetString(i) for i in range(1,rec.GetFieldCount()+1)])
+        result.append([names.get(v,v) for v in map(rec.GetString,range(1,rec.GetFieldCount()+1))])
     view.Close()
     return result
+cells={v for table in ('Property','Upgrade','Feature','Component','Directory','Shortcut','Registry','RemoveFile','File','Control')
+       for row in rows(table,names={}) for v in row}
+assert not cells & set(ours), cells & set(ours)
+assert cells >= set(fork.names(version).values())
+assert f'"{fork.STARTUP}"' in Path('companion/BetterPriceTracker/FirstRun.cs').read_text(encoding='utf-8')
+print('PASS separate name, folder, shortcuts, registry key and codes for '+fork.label(version))
 props=dict(rows("Property"))
 assert props['Manufacturer']=='Darnast'
 assert props["ProductVersion"]==version and 'ALLUSERS' not in props
@@ -75,7 +91,7 @@ api=c.WinDLL("msi")
 pe_version=c.create_unicode_buffer(64)
 length=c.c_uint(len(pe_version))
 assert api.MsiGetFileVersionW(str(Path('dist/BPTRecorder.exe').resolve()),pe_version,c.byref(length),None,None)==0
-assert pe_version.value==version+'.0'==next(r[4] for r in rows('File') if r[0]=='RecorderExe')
+assert original[pe_version.value]==version+'.0'==next(r[4] for r in rows('File') if r[0]=='RecorderExe')
 print('PASS 2.5.1 upgrade range, downgrade protection, shared startup component, transactional removal and EXE version')
 h,v,r=(c.c_uint() for i in range(3))
 assert api.MsiOpenDatabaseW(str(package),None,c.byref(h))==0
@@ -103,7 +119,7 @@ def get(name):
     val=c.create_unicode_buffer(1024)
     assert api.MsiGetPropertyW(session,name,val,c.byref(sz))==0
     return val.value
-assert Path(get('AppFolder'))==Path(get('LocalAppDataFolder'))/'Programs/Better Price Tracker'
+assert Path(get('AppFolder'))==Path(get('LocalAppDataFolder'))/'Programs/Better Price Tracker Home'
 assert not get('ALLUSERS')
 api.MsiCloseHandle(session)
 print('PASS Windows Installer session calculated per-user install path under LocalAppData')

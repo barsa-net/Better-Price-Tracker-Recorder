@@ -18,6 +18,8 @@ version = '2.6.0'
 name = f'Better-Price-Tracker-Recorder-{version}-Setup.msi'
 if not __debug__:
     raise SystemExit('Run without -O to keep all checks enabled.')
+import fork
+name = fork.msi_name(version)
 if options.build:
     guide = (src / 'README.txt').read_text(encoding='utf-8')
     if Path('LICENSE').read_text(encoding='utf-8').strip() not in guide:
@@ -28,13 +30,15 @@ if options.build:
     files += [f'/resource:{src / n},{n}' for n in ('Items.txt', 'Alchemy.txt', 'Enchanting.txt')]
     icon = src / 'BetterPriceTracker.ico'
     files += [f'/win32icon:{icon}', f'/resource:{icon},BetterPriceTracker.ico']
-    units = ['Daily', 'Demand', 'Export', 'FirstRun', 'Priorities', 'Recorder', 'Seasons', 'Setup']
+    units = ['Daily', 'Demand', 'Export', 'FirstRun', 'Fork', 'HomeServer', 'Priorities', 'Recorder', 'Seasons', 'Setup']
     assert set(units) == {p.stem for p in src.glob('*.cs')}
-    files += [str(src / (unit+'.cs')) for unit in units]
+    recorder = fork.stamp(src / 'Recorder.cs', out / 'Recorder.cs', version)
+    files += [str(recorder if unit == 'Recorder' else src / (unit+'.cs')) for unit in units]
     subprocess.run([csc, '/target:winexe', '/optimize+', f'/out:{exe}', *files], check=True)
     tests = out / 'RecorderTest2.exe'
     subprocess.run([csc, '/define:BPT_TEST', '/main:TestRecorder', f'/out:{tests}',
-                    *files, r'tests\recorder.cs', r'tests\daily.cs', r'tests\priorities.cs'], check=True)
+                    *files, r'tests\recorder.cs', r'tests\daily.cs', r'tests\priorities.cs',
+                    r'tests\homeserver.cs', r'tests\fake_providers.cs'], check=True)
     subprocess.run([tests.resolve()], check=True)
     from recorder_msi import build
     build(out / name, src, exe, version)

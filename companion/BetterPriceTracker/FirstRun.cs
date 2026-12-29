@@ -16,8 +16,14 @@ static partial class Recorder {
     static string StartupFolder { get { return Environment.GetFolderPath(Environment.SpecialFolder.Startup); } }
     static string BackupFolder { get { return Path.Combine(Path.GetDirectoryName(Home),"BetterPriceTracker-Backups"); } }
 #endif
-    static string ManagedLink { get { return Path.Combine(StartupFolder,"Darnast Better Price Tracker Recorder.lnk"); } }
-    static string OldLink { get { return Path.Combine(StartupFolder,"Darnast Better Price Tracker.lnk"); } }
+    static string ManagedLink { get { return Path.Combine(StartupFolder,"Better Price Tracker Recorder Home.lnk"); } }
+    // The original recorder's shortcut, or the one from before 2.5.1. Both are replaced after a confirmation.
+    static string OldLink {
+        get {
+            string official=Path.Combine(StartupFolder,"Darnast Better Price Tracker Recorder.lnk");
+            return File.Exists(official)?official:Path.Combine(StartupFolder,"Darnast Better Price Tracker.lnk");
+        }
+    }
     static string WelcomeFile { get { return Path.Combine(Home,"WindowsSetup.txt"); } }
     static bool NeedsWelcome(){
         return !File.Exists(WelcomeFile) || File.ReadAllText(WelcomeFile).Trim()!=Release;
@@ -50,7 +56,7 @@ static partial class Recorder {
             NoLink(target);
             var info=FileVersionInfo.GetVersionInfo(target);
             Require(info.ProductName==Title && info.CompanyName=="Darnast" && info.FileMajorPart==2,conflict);
-            Require(new Version(info.FileVersion)<=new Version(Release+".0"),"This shortcut belongs to a newer recorder. Open that version instead.");
+            Require(new Version(info.FileVersion)<=new Version(Release+"."+HomeRevision),"This shortcut belongs to a newer recorder. Open that version instead.");
             state.Version=new Version(info.FileVersion).ToString(3);
         }
         return state;
@@ -121,7 +127,7 @@ static partial class Recorder {
         string name="Before-"+Release+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
         string final=Path.Combine(BackupFolder,name), stage=final+".partial";
         Directory.CreateDirectory(stage);
-        foreach(string file in new[]{"setup.txt","setup.txt.bak","WindowsSetup.txt"}){
+        foreach(string file in new[]{"setup.txt","setup.txt.bak","WindowsSetup.txt","Server.txt"}){
             string src=Path.Combine(Home,file);
             if(File.Exists(src))CopySafe(src,Path.Combine(stage,file));
         }
@@ -155,7 +161,7 @@ static partial class Recorder {
         }
     }
     static Form Guide(string heading,string description){
-        var f=new Form{Text=Title+" Recorder   |   "+Release,Icon=BookIcon,StartPosition=FormStartPosition.CenterScreen,
+        var f=new Form{Text=Title+" Recorder   |   "+HomeVersion,Icon=BookIcon,StartPosition=FormStartPosition.CenterScreen,
             ClientSize=new Size(550,310),BackColor=Color.White,FormBorderStyle=FormBorderStyle.FixedDialog,
             Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi,MaximizeBox=false,MinimizeBox=false};
         var header=new Panel{BackColor=Color.FromArgb(20,49,42),Left=0,Top=0,Width=550,Height=72};

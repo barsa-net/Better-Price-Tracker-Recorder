@@ -70,6 +70,7 @@ static partial class Recorder {
         profiles=null;seasonData="nil";
         priceReady=demandReady=false;salesStamp=0;
         marketOutput.Clear();detailOutput.Clear();priceOutput.Clear();
+        ForgetServer();
     }
     static void CheckMapping(string body){
         mappingChecked=false;

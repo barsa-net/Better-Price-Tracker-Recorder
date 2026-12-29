@@ -4,6 +4,7 @@ The recorder asks for consent before making any sign-in changes.
 """
 import msilib as m
 from msilib import schema, sequence
+from fork import identity
 
 UPGRADE = '{68942FB2-80C6-4747-A366-8480C867D2B4}'
 PRODUCTS = {
@@ -14,7 +15,8 @@ TITLE = 'Better Price Tracker Recorder'
 
 
 def build(path, src, exe, version):
-    db = m.init_database(str(path), schema, TITLE, PRODUCTS[version], version, 'Darnast')
+    ours = identity(version, PRODUCTS[version])
+    db = m.init_database(str(path), schema, *[ours[v] for v in (TITLE, PRODUCTS[version], version, 'Darnast')])
     info = db.GetSummaryInformation(5)
     info.SetProperty(m.PID_TEMPLATE, 'Intel;1033')
     info.SetProperty(m.PID_PAGECOUNT, 500)
@@ -23,7 +25,7 @@ def build(path, src, exe, version):
     del info
 
     def add(name, *data):
-        m.add_data(db, name, data)
+        m.add_data(db, name, [tuple(ours.get(v, v) for v in row) for row in data])
 
     add('Property', ('UpgradeCode', UPGRADE), ('ARPNOMODIFY', '1'),
         ('ARPPRODUCTICON', 'Book.ico'), ('DefaultUIFont', 'Normal'),

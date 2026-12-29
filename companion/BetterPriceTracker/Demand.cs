@@ -118,13 +118,16 @@ static partial class Recorder {
         ReplaceFile(DetailFile);
     }
     static Book ReadBook(long now) {
-        var b=new Book();
-        if(!File.Exists(DetailFile))return b;
+        if(!File.Exists(DetailFile))return new Book();
         CheckFolder();
         Require((File.GetAttributes(DetailFile)&FileAttributes.ReparsePoint)==0,"Linked sales history.");
-        long first=FirstHour(now);
         using(var gz=new GZipStream(File.OpenRead(DetailFile),CompressionMode.Decompress))
-        using(var r=new StreamReader(gz,Encoding.ASCII)) {
+            return ParseBook(gz,now);
+    }
+    static Book ParseBook(Stream text,long now) {
+        var b=new Book();
+        long first=FirstHour(now);
+        using(var r=new StreamReader(text,Encoding.ASCII)) {
             string[] meta=r.ReadLine().Split(',');
             Require(meta.Length==4 && meta[0]==Key+"-v2","Unrecognized demand archive.");
             b.overview=long.Parse(meta[1]);b.polled=long.Parse(meta[2]);b.retry=long.Parse(meta[3]);
@@ -194,13 +197,17 @@ static partial class Recorder {
         bool changed=false;
         nextDemand=Now+3600;
         int failed=0,done=0;
+        bool served=false;
         string error=null;
         try{
             b=ReadBook(now);
+            served=PullSales(b);
+            now=Hour;
+            served=served && b.overview>0 && (b.overview>now-ServerStaleHours || !serverSalesFailed);
             ExportDemand(b,now);
             var priorities=SalesPriorities();
             if(b.retry>Now){nextDemand=b.retry;SalesMessage(b,"Provider retry after "+Local(b.retry/3600),true);return;}
-            if(b.polled+3600<=Now) {
+            if(!served && b.polled+3600<=Now) {
                 SalesMessage(b,"Checking market",false);
                 b.polled=Now;changed=true;
                 StoreBook(b); // Reserve the hourly poll even across a sudden restart.
@@ -215,7 +222,7 @@ static partial class Recorder {
                 }
                 StoreBook(b);ExportDemand(b,now);changed=false;
             }
-            nextDemand=b.polled+3600;
+            nextDemand=served?Now+3600:b.polled+3600;
             if(b.overview<=now-720){SalesMessage(b,"No recent market release",true);return;}
             var candidates=new List<int>();
             foreach(int id in priorities){
@@ -248,6 +255,7 @@ static partial class Recorder {
             }
             if(changed){StoreBook(b);ExportDemand(b,now);changed=false;}
             int remaining=candidates.Count-done;
+            if(served && remaining>0)nextDemand=Math.Max(Now+60,Math.Min(nextDemand,WindowEnd("Sales")));
             bool stale=b.overview<Hour-1;
             SalesMessage(b,(stale?"Delayed snapshot. ":"")+(priorities.Count-remaining)+" / "+priorities.Count+
                 " details current"+(remaining==0?"":"  /  "+remaining+" rotate over later hours")+

@@ -13,11 +13,18 @@
 
 The recorder can recover up to seven days of hourly prices for priority items and up to 90 completed days of daily history, subject to provider coverage. Sales figures are estimates. See the [player guide](companion/BetterPriceTracker/README.txt) for updates, market switching, storage and removal.
 
+## This fork: record while your PC is off
+
+This unofficial fork can use an optional home server, Home Ledger. That is a separate program for a small Linux container, such as on Proxmox. Your PC collects prices, sales and daily history from it, and downloads directly whenever the server is unavailable.
+
+The fork has its own version numbers and installs next to the official recorder. [About this fork](FORK.md) covers that and updates from the original. The sections on verifying the installer and comparing the 2.6.0 executable apply to the official download only.
+
 ## What runs on your PC
 
 | Activity | What to inspect |
 | --- | --- |
 | Market requests | [Recorder.cs](companion/BetterPriceTracker/Recorder.cs), [Daily.cs](companion/BetterPriceTracker/Daily.cs) and [Demand.cs](companion/BetterPriceTracker/Demand.cs) contact [Umbral Market](https://umbralmarket.com/forever) and [TK Auction House](https://auctionhouse.tk.gg/data/) over HTTPS. The providers see your IP, requested market and relevant item IDs. |
+| Home server | [HomeServer.cs](companion/BetterPriceTracker/HomeServer.cs) is off until you enter an address. It then sends your market and hashes of recorded hours to that address only. |
 | Storage | [Setup.cs](companion/BetterPriceTracker/Setup.cs) and [FirstRun.cs](companion/BetterPriceTracker/FirstRun.cs) handle settings, backups and optional sign-in. Archives live under `%LOCALAPPDATA%\Darnast\BetterPriceTracker`. |
 | Game import | [Export.cs](companion/BetterPriceTracker/Export.cs) and [Seasons.cs](companion/BetterPriceTracker/Seasons.cs) prepare local data. The dedicated `Darnast_BPTData` folder contains the import. The recorder does not place orders or need game credentials. |
 | Installation | [recorder_msi.py](tools/recorder_msi.py) defines the Windows Installer package, Start menu shortcut and interactive setup. |

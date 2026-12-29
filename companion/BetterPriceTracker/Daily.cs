@@ -12,6 +12,7 @@ using Json=System.Collections.Generic.Dictionary<string,object>;
 static partial class Recorder {
     const int DailyDays=90, DailyItemLimit=20000;
     const long MaxDailyPrice=99999999999;
+    const int DailyMark=0x31545042;
     static string DailyFile {get{return Path.Combine(Root,"DailyPrices-v1.bin");}}
     static string DailyStatus="Daily history pending.";
     static DailyBook daily;
@@ -117,9 +118,11 @@ static partial class Recorder {
     static DailyBook ReadDaily(long hour){
         if(!File.Exists(DailyFile))return null;
         NoLink(DailyFile);
-        using(var f=File.OpenRead(DailyFile))
+        using(var f=File.OpenRead(DailyFile))return ParseDailyBook(f,DailyMark,hour);
+    }
+    static DailyBook ParseDailyBook(Stream f,int mark,long hour){
         using(var r=new BinaryReader(f)){
-            Require(r.ReadInt32()==0x31545042 && r.ReadInt32()==(Region=="eu"?1:2) &&
+            Require(r.ReadInt32()==mark && r.ReadInt32()==(Region=="eu"?1:2) &&
                 r.ReadInt32()==House,"Unexpected daily cache.");
             var book=new DailyBook{last=r.ReadInt64()};
             int count=r.ReadInt32();
@@ -156,7 +159,7 @@ static partial class Recorder {
     }
     static void StoreDaily(DailyBook book){
         WriteDailyFile(DailyFile,delegate(BinaryWriter w){
-            w.Write(0x31545042);
+            w.Write(DailyMark);
             w.Write(Region=="eu"?1:2);
             w.Write(House);
             w.Write(book.last);

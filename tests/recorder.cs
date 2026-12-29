@@ -9,10 +9,13 @@ class TestRecorder {
     // The Windows backup fixture includes a timestamped staging folder and
     // nested cold history. Keep it under dist to avoid long host TEMP paths.
     public static readonly string Temp=Path.GetFullPath(Path.Combine("dist","BPT-"+Guid.NewGuid().ToString("N").Substring(0,16)));
-    public static void Main() {
+    public static void Main(string[] args) {
         string dir=Temp;
         Directory.CreateDirectory(dir);
-        try{Recorder.Test(dir);}
+        try{
+            if(args.Length==3 && args[0]=="/homeserver")Recorder.TestHomeServer(args[1],args[2]);
+            else Recorder.Test(dir);
+        }
         finally{Directory.Delete(dir,true);}
     }
 }
@@ -308,6 +311,7 @@ static partial class Recorder {
         Assert(custom.Count==200 && omitted==1 && custom.Contains(6),"preserve custom priorities");
         Status(custom,now,now,0,"Testing");
         Assert(File.ReadAllText(Health).Contains("Skipped 1 beyond"),"overflow warning");
+        HomeServerTests();
         Console.WriteLine("PASS recorder priorities, hourly recovery, listed units, retention and overflow");
     }
 }

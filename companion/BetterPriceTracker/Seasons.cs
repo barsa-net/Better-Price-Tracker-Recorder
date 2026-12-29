@@ -44,30 +44,36 @@ static partial class Recorder {
         return (a[(a.Count-1)/2]+a[a.Count/2])/2.0;
     }
     static void ReadHours(long first,long until,Action<long,int,Reading> add) {
-        char[] comma={','};
         for(long h=first;h<until;h++) {
             if(Stop.WaitOne(0))throw new OperationCanceledException();
             string path=Path.Combine(Cold,"BPT"+House+"-"+h+".csv.gz");
             if(!File.Exists(path))continue;
             Require((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0,"Linked history file.");
             int slot=Slot(h);
-            string stamp=DateTimeOffset.FromUnixTimeSeconds(h*3600).ToString("yyyy-MM-ddTHH:00:00Z",Numbers);
-            var ids=new HashSet<int>();
             using(var gz=new GZipStream(File.OpenRead(path),CompressionMode.Decompress))
-            using(var reader=new StreamReader(gz,Encoding.ASCII)) {
-                Require(reader.ReadLine()=="utc_hour,item_id,cheapest_15pct_copper,listed_units,full_snapshot,source,item_url","Unexpected history header.");
-                string line;
-                while((line=reader.ReadLine())!=null) {
-                    var a=line.Split(comma,6);
-                    int id=0;
-                    long p=0,q=-1;
-                    Require(a.Length==6 && a[0]==stamp && (a[4]=="1" || a[4]=="0") &&
-                        int.TryParse(a[1],NumberStyles.None,Numbers,out id) && id>0 && id<=10000000 && ids.Add(id) &&
-                        long.TryParse(a[2],NumberStyles.None,Numbers,out p) && p>0 && p<=99999999999 &&
-                        (a[3]=="" || (long.TryParse(a[3],NumberStyles.None,Numbers,out q) && q<=99999999999)),
-                        "Invalid history row at "+stamp);
+                ReadCold(gz,h,delegate(int id,long p,long q,bool full){
                     if(q!=0)add(h,id,new Reading{slot=slot,price=p,units=q});
-                }
+                });
+        }
+    }
+    // Calls back with item, price, listed units (-1 = unknown) and scan type.
+    static void ReadCold(Stream text,long h,Action<int,long,long,bool> add) {
+        char[] comma={','};
+        string stamp=DateTimeOffset.FromUnixTimeSeconds(h*3600).ToString("yyyy-MM-ddTHH:00:00Z",Numbers);
+        var ids=new HashSet<int>();
+        using(var reader=new StreamReader(text,Encoding.ASCII)) {
+            Require(reader.ReadLine()=="utc_hour,item_id,cheapest_15pct_copper,listed_units,full_snapshot,source,item_url","Unexpected history header.");
+            string line;
+            while((line=reader.ReadLine())!=null) {
+                var a=line.Split(comma,6);
+                int id=0;
+                long p=0,q=-1;
+                Require(a.Length==6 && a[0]==stamp && (a[4]=="1" || a[4]=="0") &&
+                    int.TryParse(a[1],NumberStyles.None,Numbers,out id) && id>0 && id<=10000000 && ids.Add(id) &&
+                    long.TryParse(a[2],NumberStyles.None,Numbers,out p) && p>0 && p<=99999999999 &&
+                    (a[3]=="" || (long.TryParse(a[3],NumberStyles.None,Numbers,out q) && q<=99999999999)),
+                    "Invalid history row at "+stamp);
+                add(id,p,q,a[4]=="1");
             }
         }
     }

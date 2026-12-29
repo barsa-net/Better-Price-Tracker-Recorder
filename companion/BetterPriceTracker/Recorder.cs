@@ -81,9 +81,13 @@ static partial class Recorder {
             reply.Close();
         }
     }
+#if BPT_TEST
+    static Func<string,string> Provider;
+#endif
     static string Download(string url){
 #if BPT_TEST
         // Never contact either service in a test build.
+        if(Provider!=null)return Provider(url);
         throw new WebException("Offline test");
 #else
         var request=(HttpWebRequest)WebRequest.Create(url);
@@ -178,6 +182,7 @@ static partial class Recorder {
             }
             return packed="\""+string.Join<StringBuilder>("\",\"",parts)+"\"";
         }
+        public void Compact(){Pack();prices=null;units=null;offsets=null;}
     }
     static SortedDictionary<long,Snapshot> rows;
     static Dictionary<int,long> checkedTo;
@@ -203,9 +208,10 @@ static partial class Recorder {
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)==0)File.Delete(path);
         }
     }
+    static string ColdFile(long hour){return Path.Combine(Cold,"BPT"+House+"-"+hour+".csv.gz");}
     static void StoreCold(long hour,Snapshot snap){
         CheckFolder();
-        string dest=Path.Combine(Cold,"BPT"+House+"-"+hour+".csv.gz");
+        string dest=ColdFile(hour);
         string tmp=dest+".tmp";
         using(var file=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None))
         using(var gz=new GZipStream(file,CompressionLevel.Fastest))
@@ -371,7 +377,7 @@ static partial class Recorder {
             text.AppendLine("Item "+id+"    "+day+"/24 hours    "+week+"/168 prices    "+vol+"/168 listed quantities");
         }
         report=text.ToString();
-        try{File.WriteAllText(Health,report,Encoding.UTF8);}
+        try{File.WriteAllText(Health,report+ServerLine,Encoding.UTF8);}
         catch(Exception ex){issue=ex.Message;report+="\r\nCannot write status. "+issue;}
     }
     static void Backoff(WebException error){
@@ -422,6 +428,11 @@ static partial class Recorder {
         ReplaceFile(path);
         return result;
     }
+    // Server news arrives at any time. Come back when the hourly budget renews.
+    static long WindowEnd(string feed){
+        string path=Path.Combine(Root,feed+"Window.txt");
+        return File.Exists(path)?long.Parse(File.ReadAllLines(path)[0])+3600:0;
+    }
     static void Check(){
         long now=Hour,latest=0;
         var watch=new List<int>();
@@ -429,16 +440,20 @@ static partial class Recorder {
         int done=0,skipped=0;
         omitted=0;issue=null;nextCheck=(now+1)*3600+22*60;
         lock(jitter)nextCheck+=jitter.Next(0,300);
-        bool loaded=false;
+        bool loaded=false,served=false;
         try{
             Load(now);
             loaded=true;
             LoadDaily(now);
+            served=PullPrices();
             try{ExportSeasons(now);}
             catch(OperationCanceledException){return;}
             catch(Exception ex){issue="Heatmap history: "+ex.Message;}
             ExportPrices();
             foreach(var row in rows)if(row.Value.full)latest=row.Key;
+            // A healthy home server has already fetched the whole market. Only
+            // the priority items of this PC still need requests of their own.
+            served=served && latest>0 && (latest>now-ServerStaleHours || !serverPricesFailed);
             // The house usually updates some minutes after the hour. A startup
             // before the release should not poll the same house twice.
             long prior=0;
@@ -448,11 +463,11 @@ static partial class Recorder {
             long retry=0;
             string retryFile=Path.Combine(Root,"MarketRetryAfter.txt");
             if(File.Exists(retryFile))long.TryParse(File.ReadAllText(retryFile),out retry);
-            if(retry>Now){
+            if(retry>Now && !served){
                 nextCheck=retry;
                 throw new InvalidDataException("Umbral Market retry after "+Local(retry/3600));
             }
-            bool refresh=latest<now || (latest>0 && !Regex.IsMatch(rows[latest].Pack(),@":\d+:"));
+            bool refresh=!served && (latest<now || latest>0 && !Regex.IsMatch(rows[latest].Pack(),@":\d+:"));
             if(refresh && prior+3600<=Now){
                 File.WriteAllText(lastPoll,Now.ToString(Numbers));
                 VerifyMapping();
@@ -465,7 +480,7 @@ static partial class Recorder {
                 lock(jitter)nextCheck=Now+3600+jitter.Next(0,30);
             }else if(refresh)nextCheck=Math.Max(Now+1,prior+3600);
             if(latest==0)throw new InvalidDataException("Waiting for the next hourly market release.");
-            if(latest<now)issue=(issue==null?"":issue+" / ")+"Latest market scan has not arrived yet. Keeping archived hours.";
+            if(latest<now-(served?1:0))issue=(issue==null?"":issue+" / ")+"Latest market scan has not arrived yet. Keeping archived hours.";
             watch=Watch();
             foreach(int id in watch){
                 if(Needs(id,latest))queue.Add(id);
@@ -474,7 +489,7 @@ static partial class Recorder {
             if(queue.Count>0)Status(watch,latest,now,queue.Count,"Restoring gaps in hourly batches");
             // Wait for the first market release of a new UTC day before fetching
             // completed days. Obey provider backoff without spending hourly slots.
-            bool proceed=latest/24!=now/24 || RefreshDaily(now);
+            bool proceed=served?retry<=Now:latest/24!=now/24 || RefreshDaily(now);
             var batch=proceed?Window("Prices",watch,queue,24,0):new List<int>();
             foreach(int id in batch){
                 if(Now>=nextCheck || Pause(PauseSeconds) || Now>=nextCheck)break;
@@ -492,6 +507,7 @@ static partial class Recorder {
                     Status(watch,latest,now,queue.Count-done,"Restoring gaps");
                 }
             }
+            if(served && queue.Count>done)nextCheck=Math.Max(Now+60,Math.Min(nextCheck,WindowEnd("Prices")));
             if(skipped>0)issue=skipped+" histories unavailable. Will check again later.";
         }catch(Exception ex){
             issue=ex.Message;
@@ -509,22 +525,24 @@ static partial class Recorder {
         rows=null;
     }
     static async void Sync(){
-        if(busy || Now<nextCheck || Stop.WaitOne(0))return;
-        busy=true;tray.Text=Title+" - updating";
-        try{await Task.Run((Action)Check);}
+        bool due=Now>=nextCheck;
+        if(busy || Stop.WaitOne(0) || (!due && (serverUrl==null || Now<nextProbe)))return;
+        busy=true;if(due)tray.Text=Title+" - updating";
+        // Between hourly checks, only ask the home server whether it has news.
+        try{await Task.Run((Action)delegate{if(due || ServerNews())Check();});}
         catch(Exception ex){issue=ex.Message;report="Update failed. "+issue;}
         busy=false;
         if(Stop.WaitOne(0)){if(!demandBusy)Application.Exit();return;}
         tray.Text=Title+(issue==null && omitted==0 && !demandWarning?" - recording":" - check status");
     }
     static void ShowStatus(){
-        using(var window=new Form{Icon=BookIcon,Text=Title+" "+Release+" - Recorder status",Width=680,Height=410,StartPosition=FormStartPosition.CenterScreen}){
+        using(var window=new Form{Icon=BookIcon,Text=Title+" "+HomeVersion+" - Recorder status",Width=680,Height=410,StartPosition=FormStartPosition.CenterScreen}){
             string signIn="Windows sign-in shortcut: "+StartupLabel()+"\r\n";
-            var box=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=signIn+DemandReport+report,Font=SystemFonts.MessageBoxFont};
+            var box=new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=signIn+ServerLine+DemandReport+report,Font=SystemFonts.MessageBoxFont};
             box.Select(0,0);
             window.Controls.Add(box);
             using(var pulse=new Timer{Interval=2000}){
-                pulse.Tick+=delegate{string s=signIn+DemandReport+report;if(box.Text!=s){box.Text=s;box.Select(0,0);}};
+                pulse.Tick+=delegate{string s=signIn+ServerLine+DemandReport+report;if(box.Text!=s){box.Text=s;box.Select(0,0);}};
                 pulse.Start();window.ShowDialog();
             }
         }
@@ -549,6 +567,7 @@ static partial class Recorder {
                     try{backup=BackupProfile();}
                     catch(Exception ex){throw new IOException("Backup failed. Your original profile and startup are unchanged. Free up space or check permissions and reopen from Start.\r\n"+ex.Message,ex);}
                 }
+                LoadServer();
                 if(!Setup(once || silent,args.Length>0 && args[0]=="/setup"))return once || silent ? 1 : 0;
                 int hours=0;
                 if(guide){
@@ -565,6 +584,7 @@ static partial class Recorder {
                     var menu=new ContextMenuStrip();
                     menu.Items.Add("Status and coverage",null,delegate{ShowStatus();});
                     menu.Items.Add("Priority items...",null,delegate{EditPriorities();});
+                    menu.Items.Add("Home server...",null,delegate{EditServer();});
                     menu.Items.Add("Open archive and priorities",null,delegate{System.Diagnostics.Process.Start(Root);});
                     menu.Items.Add("Change market or AddOns folder...",null,delegate{
                         if(MessageBox.Show("Stop this session and reopen setup? Your existing market archive will be kept.",Title,MessageBoxButtons.OKCancel)==DialogResult.OK){
