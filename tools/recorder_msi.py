@@ -4,7 +4,7 @@ The recorder asks for consent before making any sign-in changes.
 """
 import msilib as m
 from msilib import schema, sequence
-from fork import identity
+from fork import files_in_use, identity
 
 UPGRADE = '{68942FB2-80C6-4747-A366-8480C867D2B4}'
 PRODUCTS = {
@@ -74,6 +74,7 @@ def build(path, src, exe, version):
         ('Welcome','Cancel','PushButton',260,143,78,21,3,None,'&Cancel','Install',None))
     add('ControlEvent', ('Welcome','Install','EndDialog','Return','1',1),
         ('Welcome','Cancel','EndDialog','Exit','1',1))
+    files_in_use(add)
     add('CustomAction', ('OpenRecorder', 18+192, 'RecorderExe', '/welcome'))
     add('InstallUISequence', ('FindRelatedProducts',None,200), ('LaunchConditions',None,300),
         ('CostInitialize',None,800), ('FileCost',None,900), ('CostFinalize',None,1000),

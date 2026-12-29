@@ -61,6 +61,32 @@ def identity(version, product):
     return {**codes, **names(version)}
 
 
+def files_in_use(add):
+    """Ask to close a recorder that is still running, instead of error 2803.
+
+    Windows opens MsiRMFilesInUse by its reserved name and fills the list through
+    a reserved property. That fails unless another window is open during the
+    installation, so Progress is required. Continue does not check again: a Retry
+    makes Windows search all programs, which takes about a minute.
+    """
+    name = 'MsiRMFilesInUse'
+    add('Dialog', ('Progress', 50, 50, 352, 80, 1, '[ProductName]', 'Body', None, None),
+        (name, 50, 50, 352, 179, 19, '[ProductName]', 'Continue', 'Continue', 'Cancel'))
+    add('Control',
+        ('Progress', 'Body', 'Text', 15, 15, 322, 18, 3, None, 'Please wait...', None, None),
+        ('Progress', 'Bar', 'ProgressBar', 15, 38, 322, 12, 65537, None, None, None, None),
+        (name, 'Heading', 'Text', 15, 12, 325, 24, 3, None, '{\\Heading}The recorder is still running', None, None),
+        (name, 'Body', 'Text', 15, 43, 322, 42, 3, None,
+         'Right-click its tray icon and choose Exit recorder. Click Continue only after the icon is gone, or the installation can fail. These programs are using the files:', None, None),
+        (name, 'List', 'ListBox', 15, 89, 322, 44, 7, 'FileInUseProcess', None, None, None),
+        (name, 'Continue', 'PushButton', 175, 143, 78, 21, 3, None, 'C&ontinue', 'Cancel', None),
+        (name, 'Cancel', 'PushButton', 260, 143, 78, 21, 3, None, '&Cancel', 'Continue', None))
+    add('ControlEvent', (name, 'Continue', 'EndDialog', 'Return', '1', 1),
+        (name, 'Cancel', 'EndDialog', 'Exit', '1', 1))
+    add('EventMapping', ('Progress', 'Bar', 'SetProgress', 'Progress'))
+    add('InstallUISequence', ('Progress', None, 1250))
+
+
 def stamp(source, target, version):
     """Windows replaces an installed EXE only when its file version goes up."""
     text = source.read_bytes().decode('utf-8')

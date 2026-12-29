@@ -40,6 +40,14 @@ assert not cells & set(ours), cells & set(ours)
 assert cells >= set(fork.names(version).values())
 assert f'"{fork.STARTUP}"' in Path('companion/BetterPriceTracker/FirstRun.cs').read_text(encoding='utf-8')
 print('PASS separate name, folder, shortcuts, registry key and codes for '+fork.label(version))
+# Without these, an upgrade stops with error 2803 while the recorder runs.
+busy='MsiRMFilesInUse'
+assert {r[0]:r[5] for r in rows('Dialog')}=={'Welcome':'3','Progress':'1',busy:'19'}
+assert [r[8] for r in rows('Control') if r[0]==busy and r[2]=='ListBox']==['FileInUseProcess']
+assert {tuple(r[1:4]) for r in rows('ControlEvent') if r[0]==busy}=={('Continue','EndDialog','Return'),('Cancel','EndDialog','Exit')}
+order=[r[0] for r in sorted(rows('InstallUISequence'),key=lambda r:int(r[2]))]
+assert order.index('Welcome')<order.index('Progress')<order.index('ExecuteAction')
+print('PASS dialog for a recorder that is still running')
 props=dict(rows("Property"))
 assert props['Manufacturer']=='Darnast'
 assert props["ProductVersion"]==version and 'ALLUSERS' not in props
