@@ -14,6 +14,12 @@ static partial class Recorder {
         return s;
     }
     static string RecordLine(long hour,Snapshot s){return "P.umbral("+hour+","+(s.full?"1":"0")+",{"+s.Pack()+"})";}
+    static string Buckets(params string[] sold){ // "item:units", as an hour of sales
+        var buckets=new string[64];
+        for(int i=0;i<64;i++)buckets[i]=",";
+        foreach(string pair in sold)buckets[int.Parse(pair.Split(':')[0])%64]+=pair+",";
+        return string.Join(";",buckets);
+    }
     static void HomeServerTests(){
         Assert(ServerAddress(" 192.168.1.20 ")=="http://192.168.1.20:8471" && ServerAddress("bpt.lan/")=="http://bpt.lan:8471" &&
             ServerAddress("bpt:9000")=="http://bpt:9000" && ServerAddress("https://bpt.example")=="https://bpt.example" &&
@@ -47,6 +53,9 @@ static partial class Recorder {
         Assert(mine.overview==12 && mine.polled==5 && mine.retry==3,"sales state without the server's poll time");
         Assert(mine.market.Count==3 && mine.market[9]=="mine" && mine.market[10]=="new" && mine.market[12]=="x" &&
             mine.items[1].through==10,"market sales merged, item details kept");
+        string merged=FillSales(Buckets("1:5","130:0"),Buckets("1:9","13:3","30:7","65:2","130:4"));
+        ValidateBuckets(merged,false);
+        Assert(merged==Buckets("1:5","65:2","13:3","30:7","130:0") && FillSales(merged,Buckets("1:9"))==merged,"past sales only fill gaps");
         rows=null;dirty=false;
         Console.WriteLine("PASS home server address, merges of hours and sales, off by default");
     }
@@ -69,6 +78,9 @@ static partial class Recorder {
         var older=new DailyBook{last=now/24-3};
         older.prices[555]=new long[DailyDays];older.prices[555][89]=55;older.Pack();
         StoreDaily(older);
+        // Both were on in this hour of the past. The server knows 555 and 2002 of it.
+        var own=new Book();own.market[now-30]=Buckets("555:5");
+        StoreBook(own);
 
         UseServer(address);
         CheckDemand();Check();
@@ -80,6 +92,9 @@ static partial class Recorder {
         Assert(data.Contains(",13463:1000:7,") && data.Contains(",13465:1001:0,") && data.Contains(",777:7:7,") && data.Contains(",555:5:5,"),"merged prices");
         Assert(data.Contains(":2003:4,") && data.Contains(",13463:1004,") && data.Contains(":2005:2:20,"),"server summary with item details from this PC");
         Assert(data.Contains("daily={last="+(now/24-1)+",") && data.Contains("1002,") && data.Contains("55,,,"),"daily prices with older days kept");
+        Assert(data.Contains(",2002:70:6,"),"past prices of the server");
+        Assert(data.Contains("["+(now-30)+"]={\""+Buckets("2002:8","555:5").Replace(";","\",\"")+"\"}") &&
+            data.Contains("["+(now-31)+"]={\""+Buckets("2002:9").Replace(";","\",\"")+"\"}"),"past sales fill the hours of this PC");
         Reading found=new Reading();
         ReadHours(cold,cold+1,delegate(long h,int id,Reading r){if(id==4242)found=r;});
         Assert(found.price==42 && found.units==3,"archived hour");

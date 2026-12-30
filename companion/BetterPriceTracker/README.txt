@@ -115,8 +115,10 @@ If you run Home Ledger, an optional server for an always-on Linux machine
 at home, right-click the tray icon and choose Home server. Enter its name or
 IP address, click Test and then Save. This PC then collects market prices,
 sales and daily history from your server, including hours recorded while
-the PC was off. It looks for new data every five minutes. This PC still
-looks up its own priority items with the providers, as described above.
+the PC was off. It looks for new data every five minutes. The server also
+fills in past prices and sales of profession items, which join the hours
+that this PC recorded itself. This PC still looks up its own priority items
+with the providers, as described above.
 
 When the server is off or cannot record, this PC downloads directly as
 before and returns to the server by itself. Your archive stays complete on

@@ -45,10 +45,10 @@ static partial class Recorder {
     static string ServerLine {get{return serverNote==""?"":serverNote+"\r\n";}}
     static long nextProbe;
     static bool serverPricesFailed,serverSalesFailed;
-    static string pulledPrices,pulledDaily,pulledArchive,pulledSales;
+    static string pulledPrices,pulledDaily,pulledArchive,pulledSales,pulledPast;
 
     static void ForgetServer(){
-        pulledPrices=pulledDaily=pulledArchive=pulledSales=null;
+        pulledPrices=pulledDaily=pulledArchive=pulledSales=pulledPast=null;
         nextProbe=0;
     }
     // Accepts a bare name or address, or a complete http(s) address without a path.
@@ -306,8 +306,33 @@ static partial class Recorder {
                 StoreBook(b);
             }
             pulledSales=stamp;
+            // Older servers do not have it.
+            object value;
+            string past=info.TryGetValue("pastSales",out value)?value as string:null;
+            if(!String.IsNullOrEmpty(past) && past!=pulledPast){
+                Book other=null;
+                ServerCall(serverUrl,"GET","/sales/past",null,30000,delegate(Stream s){other=ParseBook(s,Hour);});
+                foreach(var row in other.market){
+                    string mine;
+                    b.market[row.Key]=b.market.TryGetValue(row.Key,out mine)?FillSales(mine,row.Value):row.Value;
+                }
+                StoreBook(b);
+            }
+            pulledPast=past;
             return true;
         }catch(Exception ex){ServerProblem(ex);return false;}
+    }
+    // Hours from before the server was installed. They only have profession items,
+    // so they never replace an hour that this PC recorded.
+    static string FillSales(string mine,string past){
+        string[] rows=mine.Split(';'),more=past.Split(';');
+        for(int i=0;i<64;i++){
+            var row=new StringBuilder(rows[i]);
+            foreach(string pair in more[i].Split(new[]{','},StringSplitOptions.RemoveEmptyEntries))
+                if(rows[i].IndexOf(","+pair.Substring(0,pair.IndexOf(':')+1),StringComparison.Ordinal)<0)row.Append(pair).Append(',');
+            rows[i]=row.ToString();
+        }
+        return string.Join(";",rows);
     }
     // The server has whole markets only. Item details stay as this PC found them.
     // Leave b.polled alone. A failing server must not use up the direct budget.
