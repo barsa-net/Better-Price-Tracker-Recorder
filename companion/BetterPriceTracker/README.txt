@@ -70,7 +70,7 @@ stay in place. Keep old portable files until you verify the upgrade.
 This release needs Windows and .NET Framework 4.8. It is unsigned.
 If Windows blocks a download, stop and keep your protections enabled.
 Do not use the withdrawn original 2.5.0 installer. See
-https://recorder-for-better-price-tracker-by-darnast.vercel.app/#recovery
+https://darnast.vercel.app/darnast-addons/better-price-tracker/recorder/#recovery
 
 DAILY HISTORY
 
