@@ -1,134 +1,234 @@
-// Offline merge checks, and a client session against test servers that Home
-// Ledger's TestClient starts. Neither ever contacts a provider. See FORK.md.
+// Checks against a synthetic home server, and a client session against the test servers
+// that Home Ledger's TestClient starts. Neither ever contacts a provider. See FORK.md.
 using System;
 using System.IO;
+using System.Net;
 
 static partial class Recorder {
-    static Snapshot Row(bool full,params long[] values){ // item, price, units (-1 = unknown)
-        var s=new Snapshot{full=full};
-        for(int i=0;i<values.Length;i+=3){
-            s.Unpack()[(int)values[i]]=values[i+1];
-            if(values[i+2]>=0)s.SetUnits((int)values[i],values[i+2]);
-        }
-        s.Compact();
-        return s;
+    const int FromServer=1000, FromProvider=2000; // Prices, which tell the source.
+    static FakeMarket provider;
+    static string gone,goneUrl; // A path that the provider answers with a real 404.
+    static string AskProvider(string path,string tag,out string nextTag){
+        nextTag="\"provider "+provider.Top+"\"";
+        string reply=provider.Reply(path);
+        if(path==gone)WebRequest.Create(goneUrl).GetResponse();
+        if(reply!=null)return reply;
+        throw new WebException("Throttle",null,WebExceptionStatus.ProtocolError,new Throttle());
     }
-    static string RecordLine(long hour,Snapshot s){return "P.umbral("+hour+","+(s.full?"1":"0")+",{"+s.Pack()+"})";}
-    static string Buckets(params string[] sold){ // "item:units", as an hour of sales
-        var buckets=new string[64];
-        for(int i=0;i<64;i++)buckets[i]=",";
-        foreach(string pair in sold)buckets[int.Parse(pair.Split(':')[0])%64]+=pair+",";
-        return string.Join(";",buckets);
+    static void UseServer(string address){
+        File.WriteAllText(ServerFile,address);LoadServer();
     }
+    // An empty archive, which may ask the provider directly.
+    static void NewArchive(int house){
+        SetMarket("eu",house);
+        if(Directory.Exists(Root))Directory.Delete(Root,true);
+        SetUp("eu",house);
+        provider.Asked.Clear();
+        issue=null;nextCheck=0;
+    }
+    static void AllowDirect(){File.Delete(TimerPath);}
+    static void BlockDirect(){WriteText(TimerPath,(Now+1000).ToString());}
+    static string DayPath(long day){return "/day/"+DateName(day);}
+    static long PriceAt(long hour){return ReadDay(hour/24,true).Hours[hour][0].Ask;}
     static void HomeServerTests(){
         Assert(ServerAddress(" 192.168.1.20 ")=="http://192.168.1.20:8471" && ServerAddress("bpt.lan/")=="http://bpt.lan:8471" &&
             ServerAddress("bpt:9000")=="http://bpt:9000" && ServerAddress("https://bpt.example")=="https://bpt.example" &&
             ServerAddress("  ")==null,"server address");
         foreach(string bad in new[]{"ftp://bpt","http://bpt/path","http://user@bpt","bad name","file:///c:/x"})
-            ExpectBad(delegate{ServerAddress(bad);});
-        SetMarket("eu",111);
-        LoadServer();
-        Assert(serverUrl==null && ServerInfo()==null && !PullPrices() && ServerLine=="","off by default");
+            Reject(delegate{ServerAddress(bad);});
 
-        rows=new System.Collections.Generic.SortedDictionary<long,Snapshot>();dirty=false;
-        rows[1]=Row(true,1,10,5, 2,20,-1);
-        string before=RecordLine(1,rows[1]);
-        MergeHour(1,Row(false,1,99,9));
-        Assert(!dirty && RecordLine(1,rows[1])==before,"a known hour stays identical");
-        Assert(LineHash(before)==RecordHash(1,rows[1]) && LineHash("abc")=="ba7816bf8f01cfea" &&
-            LineHash(new string('x',40000))==LineHash(new string('x',16384),new string('x',23616)),"same hash whole or in pieces");
-        MergeHour(1,Row(false,1,99,9, 2,88,8, 3,30,-1));
-        Assert(dirty && rows[1].full && RecordLine(1,rows[1])==RecordLine(1,Row(true,1,10,5, 2,20,8, 3,30,-1)),"fill gaps in a full scan");
-        rows[2]=Row(false,1,10,5, 4,40,4);
-        MergeHour(2,Row(true,1,11,6));
-        Assert(rows[2].full && RecordLine(2,rows[2])==RecordLine(2,Row(true,1,11,6, 4,40,4)),"a full scan replaces a recovered row");
-        MergeHour(3,Row(false,64,7,0));
-        ValidateBuckets(rows[3].Pack(),true);
-        Assert(rows[3].HasUnits(64) && rows[3].Unpack()[64]==7 && rows[3].Units(64)==0,"new hour");
+        long now=Hour,today=now/24,old=today-2;
+        provider=new FakeMarket{First=old,Top=now,Price=FromProvider};
+        Direct=AskProvider;
+        NewArchive(111);LoadServer();
+        Assert(serverUrl==null && !CheckServer() && !ServerNews() && ServerLine=="","off by default");
+        Check();
+        Assert(issue==null && provider.Count("/latest")==1 && PriceAt(now)==FromProvider,"direct without a server");
 
-        Book mine=new Book{overview=10,polled=5},other=new Book{overview=12,polled=99,retry=3};
-        mine.items[1]=new Detail{through=10};
-        mine.market[10]="old";mine.market[9]="mine";other.market[10]="new";other.market[12]="x";
-        MergeSales(mine,other);
-        Assert(mine.overview==12 && mine.polled==5 && mine.retry==3,"sales state without the server's poll time");
-        Assert(mine.market.Count==3 && mine.market[9]=="mine" && mine.market[10]=="new" && mine.market[12]=="x" &&
-            mine.items[1].through==10,"market sales merged, item details kept");
-        string merged=FillSales(Buckets("1:5","130:0"),Buckets("1:9","13:3","30:7","65:2","130:4"));
-        ValidateBuckets(merged,false);
-        Assert(merged==Buckets("1:5","65:2","13:3","30:7","130:0") && FillSales(merged,Buckets("1:9"))==merged,"past sales only fill gaps");
-        rows=null;dirty=false;
-        Console.WriteLine("PASS home server address, merges of hours and sales, off by default");
+        // A healthy server replaces every direct request.
+        var market=new FakeMarket{First=old,Top=now-1,Price=FromServer};
+        using(var server=new FakeServer(market)){
+            NewArchive(111);UseServer(server.Url);
+            Check();
+            Assert(issue==null && provider.Asked.Count==0 && !File.Exists(TimerPath),"only the server was asked: "+report);
+            Assert(ReadIndex().Stamp==now-1 && PriceAt(now-1)==FromServer && ReadDay(old,false).Complete &&
+                ReadDay(old,true).Hours.Count==24 && File.ReadAllText(DataFile).Contains("stamp="+(now-1)+","),"everything from the server");
+            Assert(nextCheck>Now+3500 && nextCheck<=Now+3660 && nextProbe>Now && nextProbe<=Now+ProbeSeconds,"next checks");
+            Assert(ServerLine.Contains("checked") && File.ReadAllText(Health).Contains(ServerLine.Trim()) &&
+                File.ReadAllText(Health).StartsWith(Title+" "+Release),"status: "+ServerLine);
+            Assert(!ServerNews() && server.Unchanged==1 && ServerLine.Contains("checked"),"nothing new: "+ServerLine);
+            nextProbe=0;
+            Assert(!ServerNews() && nextProbe>Now+ProbeSeconds-60,"pause between probes");
+            market.Top=now;
+            Assert(ServerNews(),"news");
+            int asked=market.Count("/latest");
+            Check();
+            Assert(market.Count("/latest")==asked && ReadIndex().Stamp==now && PriceAt(now)==FromServer && !ServerNews(),"each snapshot is sent once");
+            market.Other["/latest"]=null;
+            Assert(!ServerNews() && ServerLine.Contains("Not recorded yet."),"an outage between two checks");
+            market.Other.Clear();
+            Assert(ServerNews(),"the same snapshot after an outage");
+            Check();
+            string line=ServerLine;
+            GoDirect("http://old",new Exception("late"));
+            Assert(ServerLine==line,"a late note about an earlier address");
+            // A restart asks again, but needs nothing.
+            int days=market.Count("/day/"),unchanged=server.Unchanged;
+            LoadServer();Check();
+            Assert(issue==null && server.Unchanged==unchanged+1 && market.Count("/day/")==days && provider.Asked.Count==0 && ServerLine.Contains("checked"),"restart: "+ServerLine+report);
+
+            // A date that the server lacks comes from the provider, once an hour at most.
+            File.Delete(FileFor(old));market.Other[DayPath(old)]=null;
+            Check();
+            Assert(issue==null && provider.Asked.Count==1 && provider.Asked[0]==DayPath(old) && PriceAt(old*24)==FromProvider &&
+                DirectTime()>Now+3500 && ServerLine.Contains("1 UTC date(s) downloaded directly"),"a missing date: "+report);
+            File.Delete(FileFor(today-1));market.Other[DayPath(today-1)]=null;
+            BlockDirect();Check();
+            Assert(provider.Asked.Count==1 && issue.Contains("1 UTC date(s) unavailable") && nextCheck<=Now+1000 && ReadIndex().Stamp==now,
+                "no second direct request within the hour");
+            market.Other.Clear();Check();
+            Assert(issue==null && provider.Asked.Count==1 && PriceAt(today*24-1)==FromServer,"the server has it now");
+
+            // So does one that is damaged, or still not finished after a day.
+            foreach(string reply in new[]{"{\"bad\":1}",market.Day(old,old*24,old*24+23,true).Replace("[["+FromServer,"[[-5"),market.Day(old,old*24,old*24+9,false)}){
+                File.Delete(FileFor(old));market.Other[DayPath(old)]=reply;
+                provider.Asked.Clear();AllowDirect();Check();
+                Assert(issue==null && provider.Asked.Count==1 && PriceAt(old*24)==FromProvider && ReadDay(old,false).Complete,"not good enough: "+report);
+            }
+            File.Delete(FileFor(old));BlockDirect();Check();
+            Assert(provider.Asked.Count==1 && !ReadDay(old,false).Complete && ReadDay(old,true).Hours.Count==10 && PriceAt(old*24)==FromServer,
+                "some hours are better than none");
+            File.Delete(FileFor(old));provider.Other[DayPath(old)]="{}";AllowDirect();Check();
+            Assert(provider.Asked.Count==2 && ReadDay(old,true).Hours.Count==10 && PriceAt(old*24)==FromServer,"also better than a damaged reply");
+            market.Other.Clear();provider.Other.Clear();
+
+            // A provider that needs a pause does not keep the older dates of the server away.
+            File.Delete(FileFor(old));File.Delete(FileFor(today-1));
+            market.Other[DayPath(today-1)]=null;provider.Other[DayPath(today-1)]=null;
+            provider.Asked.Clear();AllowDirect();Check();
+            Assert(provider.Asked.Count==1 && PriceAt(old*24)==FromServer && issue.Contains("1 UTC date(s) unavailable") &&
+                DirectTime()>Now+7100 && nextCheck<=Now+3660,"pause of the provider: "+report);
+            Check();
+            Assert(provider.Asked.Count==1,"the pause counts for the next check");
+            // A local problem is no reason to forget that pause, or to start one.
+            long pause=DirectTime();
+            using(File.Open(DataFile,FileMode.Open,FileAccess.Read,FileShare.None)){
+                Check();
+                Assert(issue!=null && DirectTime()==pause,"locked import: "+report);
+                market.Other.Clear();AllowDirect();Check();
+                Assert(issue!=null && !File.Exists(TimerPath) && provider.Asked.Count==1,"locked import without a direct request: "+report);
+            }
+            market.Other[DayPath(today-1)]=null;market.Other[DayPath(old)]=null;
+            File.Delete(FileFor(today-1));File.Delete(FileFor(old));
+            provider.Asked.Clear();Check();
+            Assert(provider.Asked.Count==1 && issue.Contains("2 UTC date(s) unavailable"),"no more requests after a pause");
+            provider.Other.Clear();gone=DayPath(today-1);goneUrl=server.Url+"/";
+            provider.Asked.Clear();AllowDirect();Check();
+            Assert(provider.Asked.Count==2 && PriceAt(old*24)==FromProvider && issue.Contains("1 UTC date(s) unavailable"),"a date that nobody has: "+report);
+            gone=null;market.Other.Clear();
+
+            // A server that no longer gets anything new.
+            market.Top=now-ServerStaleHours;
+            NewArchive(111);LoadServer();Check();
+            Assert(issue==null && provider.Count("/latest")==1 && ReadIndex().Stamp==now && PriceAt(now)==FromProvider &&
+                PriceAt(old*24)==FromServer && provider.Count("/day/")<=2 && ServerLine.Contains("Nothing newer"),"old data: "+ServerLine);
+            Assert(!ServerNews() && ServerLine.Contains("Nothing newer"),"old data is no news: "+ServerLine);
+            Check();
+            Assert(issue==null && provider.Count("/latest")==1 && ReadIndex().Stamp==now && ServerLine.Contains("checked"),"keep what is newer");
+            Assert(!ServerNews(),"an older snapshot is no news");
+            NewArchive(111);BlockDirect();LoadServer();Check();
+            Assert(provider.Asked.Count==0 && ReadIndex().Stamp==market.Top && issue.Contains("No recent snapshot") && nextCheck<=Now+1000,"old data is better than none");
+            provider.Other["/latest"]=null;
+            NewArchive(111);LoadServer();Check();
+            Assert(provider.Asked.Count==1 && ReadIndex().Stamp==market.Top && PriceAt(old*24)==FromServer && DirectTime()>Now+7100,
+                "old data while the provider fails too: "+report);
+            provider.Other.Clear();
+            provider.Top=now-1;
+            NewArchive(111);LoadServer();Check();
+            provider.Top=now;AllowDirect();Check();
+            Assert(issue==null && provider.Count("/latest")==2 && ReadIndex().Stamp==now,"ask directly every hour while the server is stuck: "+ServerLine);
+            market.Top=now;
+
+            // Replies to the newest snapshot that cannot be used.
+            market.Other["/latest"]="{}";
+            NewArchive(111);LoadServer();Check();
+            Assert(issue==null && PriceAt(now)==FromProvider && ServerLine.Contains("not used") && nextProbe>Now+ProbeSeconds,"bad reply");
+            market.Other["/latest"]=null;
+            NewArchive(111);LoadServer();Check();
+            Assert(issue==null && PriceAt(now)==FromProvider && ServerLine.Contains("Not recorded yet."),"refusal: "+ServerLine);
+            Assert(!ServerNews() && TestServer(server.Url).Contains("Not recorded yet."),"still refused");
+            market.Other.Clear();
+            Assert(TestServer(server.Url).Contains("latest full snapshot "+Local(now)),"test: "+TestServer(server.Url));
+            NewArchive(113);provider.Key=MarketKey;server.Refusal="Home Ledger: Add EU113 to LEDGER_MARKETS.";
+            Check();
+            Assert(issue==null && PriceAt(now)==FromProvider && ServerLine.Contains("Add EU113 to LEDGER_MARKETS."),"another market: "+ServerLine);
+            provider.Key=market.Key;
+
+            // It stops in the middle of a check.
+            NewArchive(111);LoadServer();
+            server.StopAfterNext=true;
+            Check();
+            Assert(issue==null && ReadIndex().Stamp==now && PriceAt(old*24)==FromProvider && provider.Count("/latest")==0 && ServerLine.Contains("not used"),
+                "the rest comes from the provider: "+ServerLine+report);
+        }
+        // It is off.
+        NewArchive(111);LoadServer();
+        Stop.Set();Check();Stop.Reset();
+        Assert(provider.Asked.Count==0 && !File.Exists(TimerPath),"no direct request while the recorder closes");
+        Check();
+        Assert(issue==null && provider.Count("/latest")==1 && PriceAt(now)==FromProvider && DirectTime()>Now+3500,"direct while the server is off");
+        int requests=provider.Asked.Count;
+        nextCheck=0;Check();
+        Assert(provider.Asked.Count==requests && report.Contains("Using cached prices") && nextCheck==DirectTime(),"once an hour, also after a restart");
+        using(var server=new FakeServer(market)){
+            UseServer(server.Url);
+            Assert(ServerNews(),"back again");
+            Check();
+            Assert(issue==null && provider.Asked.Count==requests && PriceAt(now)==FromServer && ServerLine.Contains("checked"),"return to the server");
+            File.WriteAllLines(Path.Combine(Home,"setup.txt"),new[]{Region,House.ToString(),AddOns});
+            serverUrl=null;nextCheck=0;
+            Assert(Main(new[]{"/once"})==0 && serverUrl==server.Url && provider.Asked.Count==requests,"the program reads the address");
+            File.Delete(Path.Combine(Home,"setup.txt"));
+        }
+        File.Delete(ServerFile);LoadServer();
+        Direct=Download;nextCheck=0;
+        Console.WriteLine("PASS home server first, missing dates, old data, refusals, outages, direct request budget, off by default");
     }
 
-    static void UseServer(string address){
-        File.WriteAllText(ServerFile,address);LoadServer();
-        FakeProviders.MarketCalls=FakeProviders.ItemCalls=0;
-    }
     // Arguments: a healthy server, and one that cannot reach the providers.
     public static void TestHomeServer(string address,string failing){
-        long now=Hour,cold=now-1000;
-        Provider=FakeProviders.Reply;
-        SetMarket("eu",111);
-        SelectDestination(Directory.CreateDirectory(Path.Combine(Home,"Interface","AddOns")).FullName);
-        FirstArchive(null);
-        Load(now);
-        rows[now-100]=Row(true,555,5,5);      // Only this PC was on.
-        rows[now-1]=Row(false,777,7,7, 13463,1,1);
-        dirty=true;Save();
-        var older=new DailyBook{last=now/24-3};
-        older.prices[555]=new long[DailyDays];older.prices[555][89]=55;older.Pack();
-        StoreDaily(older);
-        // Both were on in this hour of the past. The server knows 555 and 2002 of it.
-        var own=new Book();own.market[now-30]=Buckets("555:5");
-        StoreBook(own);
-
-        UseServer(address);
-        CheckDemand();Check();
+        long now=Hour;
+        provider=new FakeMarket{First=now/24-2,Top=now,Price=FromProvider};
+        Direct=AskProvider;
+        NewArchive(111);UseServer(address);
+        BlockDirect();Check();
+        var index=ReadIndex();
         string data=File.ReadAllText(DataFile);
-        Assert(FakeProviders.MarketCalls==0,"a healthy server replaces all whole-market requests");
-        Assert(FakeProviders.ItemCalls==24+12,"this PC looks up its own priority items");
-        Assert(nextDemand>Now+3500 && nextDemand<=Now+3600 && nextCheck<=Now+3600,"continue when the hourly item budget renews");
-        Assert(issue==null && !demandWarning && ServerLine.Contains("checked") && report.Contains("195 priority items"),"synced status: "+issue+DemandReport+report);
-        Assert(data.Contains(",13463:1000:7,") && data.Contains(",13465:1001:0,") && data.Contains(",777:7:7,") && data.Contains(",555:5:5,"),"merged prices");
-        Assert(data.Contains(":2003:4,") && data.Contains(",13463:1004,") && data.Contains(":2005:2:20,"),"server summary with item details from this PC");
-        Assert(data.Contains("daily={last="+(now/24-1)+",") && data.Contains("1002,") && data.Contains("55,,,"),"daily prices with older days kept");
-        Assert(data.Contains(",2002:70:6,"),"past prices of the server");
-        Assert(data.Contains("["+(now-30)+"]={\""+Buckets("2002:8","555:5").Replace(";","\",\"")+"\"}") &&
-            data.Contains("["+(now-31)+"]={\""+Buckets("2002:9").Replace(";","\",\"")+"\"}"),"past sales fill the hours of this PC");
-        Reading found=new Reading();
-        ReadHours(cold,cold+1,delegate(long h,int id,Reading r){if(id==4242)found=r;});
-        Assert(found.price==42 && found.units==3,"archived hour");
-        Assert(!ServerNews(),"nothing new");
+        Assert(issue.Contains("unavailable") && index.Stamp>=now-1 && provider.Asked.Count==0 && ServerLine.Contains("checked"),"newest snapshot: "+ServerLine+report);
+        Assert(ReadDay(index.Stamp/24,true).Hours[index.Stamp].Length==2 && data.Contains("[2002]=\"") && data.Contains("[13463]=\""),"its items");
+        AllowDirect();Check();
+        Assert(issue==null && provider.Count("/latest")==0 && PriceAt((now/24-1)*24)==FromProvider,"dates that the server does not have yet");
+        Assert(!ServerNews() && ServerLine.Contains("checked"),"nothing new: "+ServerLine);
+        int requests=provider.Asked.Count;
+        LoadServer();Check();
+        Assert(issue==null && provider.Asked.Count==requests,"restart");
 
-        // A restart compares hashes and leaves the archive alone.
-        string archive=File.ReadAllText(Archive);
-        var written=File.GetLastWriteTimeUtc(Archive);
-        LoadServer();Check();CheckDemand();
-        Assert(FakeProviders.MarketCalls==0 && FakeProviders.ItemCalls==24+12 && File.ReadAllText(Archive)==archive && File.GetLastWriteTimeUtc(Archive)==written,"idempotent sync");
-
-        // Port 1 refuses connections. The PC carries on from the merged archive.
-        UseServer("http://127.0.0.1:1");
-        CheckDemand();Check();
-        data=File.ReadAllText(DataFile);
-        Assert(FakeProviders.MarketCalls==3 && issue==null && !demandWarning && ServerLine.Contains("unavailable"),"direct fallback");
-        Assert(data.Contains(",13463:2000:7,") && data.Contains(",13463:1000:7,") && data.Contains(",13463:2004,"),"both sources");
-        CheckDemand();Check();
-        Assert(FakeProviders.MarketCalls==3 && FakeProviders.ItemCalls==0,"direct request budgets still apply");
-
+        // Port 1 refuses connections. The PC carries on alone.
+        UseServer("http://127.0.0.1:1");AllowDirect();
+        Check();
+        Assert(issue==null && provider.Count("/latest")==1 && ReadIndex().Stamp==now && ServerLine.Contains("not used"),"direct fallback");
+        requests=provider.Asked.Count;
         UseServer(address);
         Assert(ServerNews(),"server is back");
-        Check();CheckDemand();
-        Assert(FakeProviders.MarketCalls==0 && File.ReadAllText(DataFile).Contains(",13463:2000:7,"),"return to the server and keep direct data");
+        Check();
+        Assert(issue==null && provider.Asked.Count==requests && ReadIndex().Stamp==now && ServerLine.Contains("checked"),"return to the server and keep newer data");
 
-        SetMarket("eu",113);FirstArchive(null);
-        LoadServer();
-        Assert(ServerInfo()==null && ServerLine.Contains("Add EU113 to LEDGER_MARKETS"),"market missing on the server: "+ServerLine);
-
-        SetMarket("eu",111);
-        Directory.Delete(Root,true);FirstArchive(null);
-        UseServer(failing);
-        CheckDemand();Check();
-        Assert(FakeProviders.MarketCalls==4 && FakeProviders.ItemCalls==24+12 && issue==null && File.ReadAllText(DataFile).Contains(",13463:2000:7,"),"go direct while the server cannot record");
-        Console.WriteLine("PASS client sync, merge, own item lookups, restart, fallback, return and failing server");
+        NewArchive(113);provider.Key=MarketKey;
+        Check();
+        Assert(issue==null && ServerLine.Contains("Add EU113 to LEDGER_MARKETS"),"market missing on the server: "+ServerLine);
+        NewArchive(111);provider.Key=MarketKey;
+        UseServer(failing);Check();
+        Assert(issue==null && provider.Count("/latest")==1 && PriceAt(now)==FromProvider && ServerLine.Contains("Not recorded yet."),"go direct while the server has nothing");
+        Console.WriteLine("PASS client sync, missing dates, restart, fallback, return, other market and failing server");
     }
 }
